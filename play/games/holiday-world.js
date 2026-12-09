@@ -272,7 +272,7 @@ export function mount(root, ctx) {
     cam.tx += (d.tx - cam.tx) * kt; cam.ty += (d.ty - cam.ty) * kt; cam.tz += (d.tz - cam.tz) * kt;
     const aspect = Math.max(0.5, viewW / Math.max(1, viewH));
     // phones: closer on Kip (the small screen needs a bigger hero to steer)
-    const dist = (cam.span / 2) / (Math.tan(17 * D2R) * aspect) * (viewH < 480 ? 0.72 : 1);
+    const dist = (cam.span / 2) / (Math.tan(17 * D2R) * aspect) * (viewH < 480 && !camOverride ? 0.72 : 1);   // a held shot (intro) frames the same on phones
     // occlusion: rise (steeper tilt) just enough to see Kip over whatever is in the way, eased ~0.4 s each way
     if (!snap && !camOverride) { const need = occNeed(cam.tilt, dist, dt); occRaise += (need - occRaise) * (1 - Math.exp(-dt * (need > occRaise ? 7 : 4))); }
     else if (snap) occRaise = 0;
@@ -367,13 +367,18 @@ export function mount(root, ctx) {
     Object.assign(cam, INTRO[0][1]);
     ui.skip(true); ui.rail('hidden');
   }
+  // The opening (≈5 s): the whole world from high up while the circuit lights, a swoop low over the river while
+  // the Piano Bridge plays its rainbow run, then a glide into the plaza where Kip pops out.
+  const PB = BRIDGES[0], PBX = (PB.x0 + PB.x1) / 2;
   const INTRO = [
-    [0.0, { tilt: 7, span: 118, tx: 3, ty: 12, tz: BOARD.z0 - 16 }],
-    [1.6, { tilt: 8, span: 104, tx: 4, ty: 11, tz: BOARD.z0 - 12 }],
-    [2.6, { tilt: 18, span: 74, tx: 2, ty: 4, tz: BOARD.z0 * 0.4 }],
-    [3.6, { tilt: 30, span: 50, tx: SPAWN[0] + 4, ty: 1.4, tz: SPAWN[1] - 5 }],
-    [4.8, { tilt: 34, span: 40, tx: SPAWN[0], ty: 1.1, tz: SPAWN[1] - 2 }],
+    [0.0, { tilt: 52, span: 178, tx: 0, ty: 0, tz: (BOARD.z0 + BOARD.z1) / 2 }],
+    [1.3, { tilt: 47, span: 160, tx: 4, ty: 0, tz: (BOARD.z0 + BOARD.z1) / 2 - 2 }],
+    [2.3, { tilt: 24, span: 36, tx: PBX, ty: 1.2, tz: PB.z }],
+    [3.1, { tilt: 24, span: 34, tx: PBX - 3, ty: 1.2, tz: PB.z }],
+    [4.3, { tilt: 30, span: 46, tx: SPAWN[0] + 3, ty: 1.4, tz: SPAWN[1] - 4 }],
+    [5.0, { tilt: 34, span: 40, tx: SPAWN[0], ty: 1.1, tz: SPAWN[1] - 2 }],
   ];
+  const PIANO = [65, 67, 69, 70, 72, 74, 76, 77], RAINBOW = ['#ec1b31', '#f16921', '#ffdd17', '#8ec640', '#2ab573', '#2ea8ff', '#5b5bff', '#9a47ff'];
   const introFired = new Set();
   function stepIntro(dt) {
     introT += dt;
@@ -384,11 +389,17 @@ export function mount(root, ctx) {
     camOverride = { ...o, rate: 30 };
     const once = (id, at, fn) => { if (introT >= at && !introFired.has(id)) { introFired.add(id); fn(); } };
     [0, 0.625, 1.25].forEach((at, i) => once('zap' + i, at + 0.1, () => { cablePulse(i, false); sound('zap', i); }));
-    once('wave', 2.0, traceWave);
-    once('topper', 3.8, () => P.plaza.topper.press(1));
+    once('wave', 0.9, traceWave);
+    // the Piano Bridge plays itself as the camera skims it: 8 planks, 8 notes, a rainbow burst on each
+    PIANO.forEach((n, i) => once('plank' + i, 2.05 + i * 0.11, () => {
+      sound('plank', n);
+      W.burst([PB.x0 + (i + 0.5) * (PB.x1 - PB.x0) / 8, 0.9 + PB.arch, PB.z], [RAINBOW[i], '#ffffff'], 12);
+    }));
+    once('piano', 3.0, () => W.burst([PBX, 2.2, PB.z], RAINBOW, 36));
+    once('topper', 4.3, () => P.plaza.topper.press(1));
     // Kip pops out: the fly-in is over, so the camera is handed back to the follow cam (and SKIP goes)
-    once('pop', 4.8, () => { introT = -1; camOverride = null; ui.skip(false); popOut(SPAWN[0], SPAWN[1]); });
-    if (introT >= 5.2) endIntro();
+    once('pop', 5.0, () => { introT = -1; camOverride = null; ui.skip(false); popOut(SPAWN[0], SPAWN[1]); });
+    if (introT >= 5.4) endIntro();
   }
   function endIntro() {
     if (mode !== 'intro' && mode !== 'pop') return;
@@ -1156,11 +1167,29 @@ export function mount(root, ctx) {
   refreshBadges();
 
   // ───────────────────────── test hooks ─────────────────────────
+  let isoSave = null;
   window.__game = {
     level: 1,
     state: () => ({ scr: (() => { const v = new THREE.Vector3(K.x, K.y + 0.8, K.z).project(camera); return [+v.x.toFixed(2), +v.y.toFixed(2)]; })(), x: +K.x.toFixed(2), y: +K.y.toFixed(2), z: +K.z.toFixed(2), mode, clipped: clipP && clipP.id, goLive: mode === 'clip' && goArmed && S.time - clipT >= GO_GUARD, suggested: suggest && suggest.id, bells: totalBells(), gelt: geltGot.size, played: PLACES.filter((p) => isPlayed(p.id)).map((p) => p.id), stats: pipe.stats() }),
     stats: () => pipe.stats(),
     win: () => { ctx.complete({ stars: 3 }); },
+    /** Screenshots (cover images): hold the camera at {tilt, span, tx, ty, tz}; null hands it back to the follow cam. */
+    camera: (o) => { camOverride = o ? { rate: 30, ...o } : null; },
+    /** Cover images: show only Kip (and the lights) on a flat key colour, or put the world back. */
+    isolateKip: (color) => {
+      if (color) {
+        const keep = new Set(kip.parts);
+        isoSave = { bg: scene.background, fog: scene.fog, vis: scene.children.map((o) => [o, o.visible]) };
+        for (const o of scene.children) if (!keep.has(o) && !o.isLight) o.visible = false;
+        scene.background = new THREE.Color(color); scene.fog = null;
+      } else if (isoSave) {
+        for (const [o, v] of isoSave.vis) o.visible = v;
+        scene.background = isoSave.bg; scene.fog = isoSave.fog; isoSave = null;
+      }
+    },
+    /** Cover-image staging: raw access to the scene (screenshot scripts only). */
+    debug: () => ({ scene, camera, P, THREE, kip }),
+    board: () => ({ B: { ...BOARD }, bridges: BRIDGES.map((b) => ({ ...b })), plaza: PLAZA && PLAZA.slice ? PLAZA.slice() : PLAZA, z0: BOARD.z0, spawn: SPAWN.slice(), places: PLACES.map((p) => ({ id: p.id, mat: p.mat.slice(), lm: p.lm.slice() })) }),
     /** Walks Kip onto the nearest mat with held arrows (like a kid), waits for the GO guard, presses SPACE. */
     async bot() {
       G.noNavigate = true;
